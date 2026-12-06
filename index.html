@@ -1388,6 +1388,9 @@ fn_card_h: "Cómo aportar con tarjeta bancaria normal (desde $0.10):", fn_card_s
             if (g) g.style.display = 'none';
         }
 
+            let stealthActive = false;
+        let dbCloudReady = false;
+
         function selectAppLang(lang, fromWelcome) {
             currentLang = lang;
             localStorage.setItem('neodna_lang', lang);
@@ -1409,12 +1412,17 @@ fn_card_h: "Cómo aportar con tarjeta bancaria normal (desde $0.10):", fn_card_s
             if (wModal) wModal.style.display = 'flex';
         }
 
-        if (typeof firebase !== 'undefined') {
-            if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
-            dbFire = firebase.firestore();
+        function safeInitFirestore() {
+            if (typeof firebase !== 'undefined' && typeof firebase.firestore === 'function') {
+                if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+                dbFire = firebase.firestore();
+                return true;
+            }
+            return false;
         }
+        safeInitFirestore();
 
-              function detectDeviceMode() {
+        function detectDeviceMode() {
             const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
             const badge = document.getElementById('deviceModeBadge');
             if (badge) badge.innerText = isMobile ? "Режим: Мобильная версия" : "Режим: Компьютер (ПК)";
@@ -1428,29 +1436,37 @@ fn_card_h: "Cómo aportar con tarjeta bancaria normal (desde $0.10):", fn_card_s
             localStorage.setItem('neodna_device_id', sessionId);
         }
         function pingOnline() {
-            if (dbFire) dbFire.collection('online').doc(sessionId).set({ ts: Date.now() });
+            if (!dbFire) safeInitFirestore();
+            if (dbFire) dbFire.collection('online').doc(sessionId).set({ ts: Date.now() }).catch(() => {});
         }
         pingOnline();
         setInterval(pingOnline, 35000);
         window.addEventListener('beforeunload', () => {
-            if (dbFire) dbFire.collection('online').doc(sessionId).delete();
+            if (dbFire) dbFire.collection('online').doc(sessionId).delete().catch(() => {});
         });
 
-        dbFire.collection('online').onSnapshot(snap => {
-            const now = Date.now();
-            let activeCount = 0;
-            snap.docs.forEach(d => {
-                const ts = d.data().ts || 0;
-                if ((now - ts) < 65000) {
-                    activeCount++;
-                } else if (dbFire) {
-                    dbFire.collection('online').doc(d.id).delete().catch(() => {});
-                }
+        function attachOnlineCounter() {
+            if (!dbFire && !safeInitFirestore()) {
+                setTimeout(attachOnlineCounter, 600);
+                return;
+            }
+            dbFire.collection('online').onSnapshot(snap => {
+                const now = Date.now();
+                let activeCount = 0;
+                snap.docs.forEach(d => {
+                    const ts = d.data().ts || 0;
+                    if ((now - ts) < 65000) {
+                        activeCount++;
+                    } else if (dbFire) {
+                        dbFire.collection('online').doc(d.id).delete().catch(() => {});
+                    }
+                });
+                const el = document.getElementById('onlineCounter');
+                const prefix = (langMeta[currentLang] || langMeta.ru).online;
+                if (el) el.innerText = prefix + Math.max(1, activeCount);
             });
-            const el = document.getElementById('onlineCounter');
-            const prefix = (langMeta[currentLang] || langMeta.ru).online;
-            if (el) el.innerText = prefix + Math.max(1, activeCount);
-        });
+        }
+        attachOnlineCounter();
 
         function copyWallet(id, btn) {
             navigator.clipboard.writeText(document.getElementById(id).innerText);
@@ -2143,15 +2159,13 @@ renderLegends();
                 alert("Спасибо! Твоё предложение отправлено модераторам платформы.");
             });
         }
-
         // 8. ПАНЕЛЬ СОЗДАТЕЛЯ (СЕРВЕРНАЯ ЗАЩИТА FIREBASE AUTH БЕЗ ПАРОЛЯ В КОДЕ)
-        let dbCloudReady = false;
+        dbCloudReady = false;
         function initCloudDB() {
-            if (dbCloudReady || typeof firebase === 'undefined') return;
+            if (dbCloudReady || typeof firebase === 'undefined' || typeof firebase.firestore !== 'function') return;
             if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
             dbFire = firebase.firestore();
             dbCloudReady = true;
-
             pingOnline();
             dbFire.collection('online').onSnapshot(snap => {
                 const now = Date.now();
@@ -2554,8 +2568,8 @@ renderLegends();
             ).join('');
         }
 
-        // Мгновенный режим маскировки под учебный конспект (кнопка 👁 + клавиша M/Ь)
-        let stealthActive = false;
+            // Мгновенный режим маскировки под учебный конспект (кнопка 👁 + клавиша M/Ь)
+        stealthActive = false;
         function toggleStealthMode() {
             stealthActive = !stealthActive;
             const scr = document.getElementById('stealthLectureScreen');
